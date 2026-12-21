@@ -1,3 +1,3 @@
-# Vault Index Search 0.1.4
+# Vault Index Search 0.1.5
 
-847993d refactor(plugin): update sql.js dependency, modernize child_process import, and adjust esbuild config
+71a313e refactor(plugin): add safe text conversion helper and robust settings loading

@@ -1,3 +1,3 @@
-# Obsidian Indexer 0.1.2
+# Obsidian Indexer 0.1.3
 
-847993d refactor(plugin): update sql.js dependency, modernize child_process import, and adjust esbuild config
+71a313e refactor(plugin): add safe text conversion helper and robust settings loading
