@@ -1,5 +1,5 @@
 #define MyAppName "Obsidian Indexer"
-#define MyAppVersion "0.1.1"
+#define MyAppVersion "0.1.2"
 #define MyAppPublisher "Obsidian Indexer"
 #define MyAppExeName "obsidian-indexer-tray.exe"
 

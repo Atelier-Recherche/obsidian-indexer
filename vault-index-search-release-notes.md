@@ -1,4 +1,3 @@
-# Vault Index Search 0.1.3
+# Vault Index Search 0.1.4
 
-556290a refactor: update project branding, improve tray icon customization, and enhance plugin settings interface
-2a5fb28 Update README.md with enhanced formatting and additional sections; remove obsolete media files.
+847993d refactor(plugin): update sql.js dependency, modernize child_process import, and adjust esbuild config

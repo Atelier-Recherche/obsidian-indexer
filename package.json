@@ -1,6 +1,6 @@
 {
 	"name": "vault-index-search",
-	"version": "0.1.3",
+	"version": "0.1.4",
 	"private": true,
 	"description": "Recherche plein texte dans le vault via SQLite FTS4 (index construit par l'indexeur CLI associé).",
 	"license": "MIT",
