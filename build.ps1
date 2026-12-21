@@ -73,7 +73,7 @@ if (-not $SkipPlugin) {
     $pluginDir = Join-Path $Root "plugin"
     if (-not (Test-Path $pluginDir)) { throw "Dossier plugin introuvable : $pluginDir" }
 
-    Push-Location $pluginDir
+    Push-Location $Root
     try {
         if (Test-Path "package-lock.json") {
             npm ci

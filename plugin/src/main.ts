@@ -246,23 +246,23 @@ class VaultIndexSettingTab extends PluginSettingTab {
 	}
 
 	private async startTray(): Promise<void> {
-		if (Platform.isDesktopApp) {
-			try {
-				const { spawn } = require("child_process") as typeof import("child_process");
-				const exe = this.resolveTrayExecutable();
-				spawn(exe, [], {
-					detached: true,
-					stdio: "ignore",
-					windowsHide: true,
-				}).unref();
-				new Notice("Tray lancé (ou demande envoyée).");
-			} catch (e) {
-				console.error(e);
-				new Notice(`Impossible de lancer le tray: ${e}`);
-			}
+		if (!Platform.isDesktopApp) {
+			new Notice("Le tray n’est disponible que sur Obsidian bureau.");
 			return;
 		}
-		new Notice("Le tray n’est disponible que sur Obsidian bureau.");
+		try {
+			const { spawn } = await import("child_process");
+			const exe = this.resolveTrayExecutable();
+			spawn(exe, [], {
+				detached: true,
+				stdio: "ignore",
+				windowsHide: true,
+			}).unref();
+			new Notice("Tray lancé (ou demande envoyée).");
+		} catch (e) {
+			console.error(e);
+			new Notice(`Impossible de lancer le tray: ${e}`);
+		}
 	}
 
 	private async requestRebuild(): Promise<void> {

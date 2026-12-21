@@ -25,6 +25,11 @@ const ctx = await esbuild.context({
 	platform: "browser",
 	format: "cjs",
 	target: "es2022",
+	// Obsidian's renderer cannot resolve native import("child_process").
+	// Lower dynamic import() to require() in the bundle; source keeps import().
+	supported: {
+		"dynamic-import": false,
+	},
 	loader: {
 		".wasm": "binary",
 	},

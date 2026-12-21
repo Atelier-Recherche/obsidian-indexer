@@ -1,6 +1,7 @@
 **/target/
 **/node_modules/
 *.pdb
+dist/
 build.ps1
 deploy.ps1
 release.ps1
