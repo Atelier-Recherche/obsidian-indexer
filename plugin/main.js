@@ -2194,6 +2194,15 @@ var DEFAULT_SETTINGS = {
   dbRelativePath: ".obsidian-index/index.sqlite",
   trayExecutablePath: ""
 };
+function asText(value, fallback = "") {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
+    return String(value);
+  }
+  return fallback;
+}
 function createSqlLoader() {
   let cached = null;
   return async () => {
@@ -2220,11 +2229,12 @@ var VaultIndexSearchPlugin = class extends import_obsidian.Plugin {
     });
   }
   async loadSettings() {
-    this.settings = Object.assign(
-      {},
-      DEFAULT_SETTINGS,
-      await this.loadData()
-    );
+    const loaded = await this.loadData();
+    const data = loaded !== null && typeof loaded === "object" ? loaded : {};
+    this.settings = {
+      dbRelativePath: typeof data.dbRelativePath === "string" && data.dbRelativePath.trim() ? data.dbRelativePath : DEFAULT_SETTINGS.dbRelativePath,
+      trayExecutablePath: typeof data.trayExecutablePath === "string" ? data.trayExecutablePath : DEFAULT_SETTINGS.trayExecutablePath
+    };
   }
   async saveSettings() {
     await this.saveData(this.settings);
@@ -2309,17 +2319,15 @@ var VaultIndexSettingTab = class extends import_obsidian.PluginSettingTab {
   }
   async setControlValue(key, value) {
     if (key === "dbRelativePath") {
-      const trimmed = String(value ?? "").trim();
+      const trimmed = asText(value).trim();
       this.plugin.settings.dbRelativePath = trimmed || DEFAULT_SETTINGS.dbRelativePath;
       await this.plugin.saveSettings();
       return;
     }
     if (key === "trayExecutablePath") {
-      this.plugin.settings.trayExecutablePath = String(value ?? "").trim();
+      this.plugin.settings.trayExecutablePath = asText(value).trim();
       await this.plugin.saveSettings();
-      return;
     }
-    await super.setControlValue(key, value);
   }
   display() {
     const { containerEl } = this;
@@ -2376,23 +2384,23 @@ var VaultIndexSettingTab = class extends import_obsidian.PluginSettingTab {
     return import_obsidian.Platform.isWin ? "obsidian-indexer-tray.exe" : "obsidian-indexer-tray";
   }
   async startTray() {
-    if (!import_obsidian.Platform.isDesktopApp) {
-      new import_obsidian.Notice("Le tray n\u2019est disponible que sur Obsidian bureau.");
+    if (import_obsidian.Platform.isDesktop) {
+      try {
+        const childProcess = await Promise.resolve().then(() => __toESM(require("child_process")));
+        const exe = this.resolveTrayExecutable();
+        childProcess.spawn(exe, [], {
+          detached: true,
+          stdio: "ignore",
+          windowsHide: true
+        }).unref();
+        new import_obsidian.Notice("Tray lanc\xE9 (ou demande envoy\xE9e).");
+      } catch (e) {
+        console.error(e);
+        new import_obsidian.Notice(`Impossible de lancer le tray: ${e}`);
+      }
       return;
     }
-    try {
-      const { spawn } = await Promise.resolve().then(() => __toESM(require("child_process")));
-      const exe = this.resolveTrayExecutable();
-      spawn(exe, [], {
-        detached: true,
-        stdio: "ignore",
-        windowsHide: true
-      }).unref();
-      new import_obsidian.Notice("Tray lanc\xE9 (ou demande envoy\xE9e).");
-    } catch (e) {
-      console.error(e);
-      new import_obsidian.Notice(`Impossible de lancer le tray: ${e}`);
-    }
+    new import_obsidian.Notice("Le tray n\u2019est disponible que sur Obsidian bureau.");
   }
   async requestRebuild() {
     if (!import_obsidian.Platform.isDesktopApp) {
@@ -2475,7 +2483,7 @@ Annotations PDF d\xE9tect\xE9es: ${annotations}`
       return out;
     }
     for (const row of res[0].values) {
-      const k = String(row[0] ?? "");
+      const k = asText(row[0]);
       const n = Number(row[1] ?? 0);
       if (k in out) {
         out[k] = n;
@@ -2657,10 +2665,10 @@ var SearchModal = class extends import_obsidian.Modal {
           stmt.bind([q, ...kinds]);
           while (stmt.step()) {
             const row = stmt.getAsObject();
-            const body = String(row.body ?? "");
-            const kind = String(row.kind ?? "md");
+            const body = asText(row.body);
+            const kind = asText(row.kind, "md");
             hits.push({
-              path: String(row.path ?? ""),
+              path: asText(row.path),
               snippet: buildSnippetFromBody(body, terms),
               body,
               page: extractPageFromBody(body),

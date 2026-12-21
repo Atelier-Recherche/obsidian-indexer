@@ -24,6 +24,34 @@ const DEFAULT_SETTINGS: VaultIndexSettings = {
 	trayExecutablePath: "",
 };
 
+interface NodeChildProcessModule {
+	spawn(
+		command: string,
+		args: readonly string[],
+		options: {
+			detached: boolean;
+			stdio: "ignore";
+			windowsHide: boolean;
+		},
+	): {
+		unref(): void;
+	};
+}
+
+function asText(value: unknown, fallback = ""): string {
+	if (typeof value === "string") {
+		return value;
+	}
+	if (
+		typeof value === "number" ||
+		typeof value === "boolean" ||
+		typeof value === "bigint"
+	) {
+		return String(value);
+	}
+	return fallback;
+}
+
 /** Cache WASM loader (expensive). Le binaire est embarqué dans main.js, pas de fichier séparé. */
 function createSqlLoader() {
 	let cached: Awaited<ReturnType<typeof initSqlJs>> | null = null;
@@ -54,11 +82,21 @@ export default class VaultIndexSearchPlugin extends Plugin {
 	}
 
 	async loadSettings() {
-		this.settings = Object.assign(
-			{},
-			DEFAULT_SETTINGS,
-			await this.loadData(),
-		);
+		const loaded: unknown = await this.loadData();
+		const data =
+			loaded !== null && typeof loaded === "object"
+				? (loaded as Partial<Record<keyof VaultIndexSettings, unknown>>)
+				: {};
+		this.settings = {
+			dbRelativePath:
+				typeof data.dbRelativePath === "string" && data.dbRelativePath.trim()
+					? data.dbRelativePath
+					: DEFAULT_SETTINGS.dbRelativePath,
+			trayExecutablePath:
+				typeof data.trayExecutablePath === "string"
+					? data.trayExecutablePath
+					: DEFAULT_SETTINGS.trayExecutablePath,
+		};
 	}
 
 	async saveSettings() {
@@ -151,18 +189,16 @@ class VaultIndexSettingTab extends PluginSettingTab {
 
 	async setControlValue(key: string, value: unknown): Promise<void> {
 		if (key === "dbRelativePath") {
-			const trimmed = String(value ?? "").trim();
+			const trimmed = asText(value).trim();
 			this.plugin.settings.dbRelativePath =
 				trimmed || DEFAULT_SETTINGS.dbRelativePath;
 			await this.plugin.saveSettings();
 			return;
 		}
 		if (key === "trayExecutablePath") {
-			this.plugin.settings.trayExecutablePath = String(value ?? "").trim();
+			this.plugin.settings.trayExecutablePath = asText(value).trim();
 			await this.plugin.saveSettings();
-			return;
 		}
-		await super.setControlValue(key, value);
 	}
 
 	display(): void {
@@ -246,23 +282,27 @@ class VaultIndexSettingTab extends PluginSettingTab {
 	}
 
 	private async startTray(): Promise<void> {
-		if (!Platform.isDesktopApp) {
-			new Notice("Le tray n’est disponible que sur Obsidian bureau.");
+		if (Platform.isDesktop) {
+			try {
+				const childProcess = (await import(
+					"child_process"
+				)) as NodeChildProcessModule;
+				const exe = this.resolveTrayExecutable();
+				childProcess
+					.spawn(exe, [], {
+						detached: true,
+						stdio: "ignore",
+						windowsHide: true,
+					})
+					.unref();
+				new Notice("Tray lancé (ou demande envoyée).");
+			} catch (e) {
+				console.error(e);
+				new Notice(`Impossible de lancer le tray: ${e}`);
+			}
 			return;
 		}
-		try {
-			const { spawn } = await import("child_process");
-			const exe = this.resolveTrayExecutable();
-			spawn(exe, [], {
-				detached: true,
-				stdio: "ignore",
-				windowsHide: true,
-			}).unref();
-			new Notice("Tray lancé (ou demande envoyée).");
-		} catch (e) {
-			console.error(e);
-			new Notice(`Impossible de lancer le tray: ${e}`);
-		}
+		new Notice("Le tray n’est disponible que sur Obsidian bureau.");
 	}
 
 	private async requestRebuild(): Promise<void> {
@@ -350,7 +390,7 @@ class VaultIndexSettingTab extends PluginSettingTab {
 			return out;
 		}
 		for (const row of res[0].values) {
-			const k = String(row[0] ?? "") as FileKind;
+			const k = asText(row[0]) as FileKind;
 			const n = Number(row[1] ?? 0);
 			if (k in out) {
 				out[k] = n;
@@ -564,10 +604,10 @@ class SearchModal extends Modal {
 					stmt.bind([q, ...kinds]);
 					while (stmt.step()) {
 						const row = stmt.getAsObject();
-						const body = String(row.body ?? "");
-						const kind = String(row.kind ?? "md") as FileKind;
+						const body = asText(row.body);
+						const kind = asText(row.kind, "md") as FileKind;
 						hits.push({
-							path: String(row.path ?? ""),
+							path: asText(row.path),
 							snippet: buildSnippetFromBody(body, terms),
 							body,
 							page: extractPageFromBody(body),
