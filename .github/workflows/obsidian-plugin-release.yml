@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -39,6 +41,14 @@ jobs:
           test -f plugin/versions.json
           test -f vault-index-search-release-notes.md
 
+      - name: Generate artifact attestations
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            plugin/main.js
+            plugin/manifest.json
+            plugin/styles.css
+
       - name: Create GitHub release (latest)
         uses: softprops/action-gh-release@v2
         with:
@@ -52,4 +62,3 @@ jobs:
             plugin/main.js
             plugin/manifest.json
             plugin/styles.css
-            plugin/versions.json

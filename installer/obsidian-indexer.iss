@@ -29,7 +29,6 @@ Name: "autostart"; Description: "Démarrer automatiquement avec Windows"; GroupD
 Source: "..\target\release\obsidian-indexer-tray.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\target\release\obsidian-indexer.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\target\release\pdfium.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "..\indexer\assets\tray-icon.png"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
 Name: "{group}\Obsidian Indexer (tray)"; Filename: "{app}\{#MyAppExeName}"

@@ -17,38 +17,64 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            asset: obsidian-indexer-linux-x64
+            cli_asset: obsidian-indexer-linux-x64
+            tray_asset: obsidian-indexer-tray-linux-x64
           - os: windows-latest
-            asset: obsidian-indexer-windows-x64.exe
+            cli_asset: obsidian-indexer-windows-x64.exe
+            tray_asset: obsidian-indexer-tray-windows-x64.exe
           - os: macos-latest
-            asset: obsidian-indexer-darwin-x64
+            cli_asset: obsidian-indexer-darwin-x64
+            tray_asset: obsidian-indexer-tray-darwin-x64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libglib2.0-dev libgtk-3-dev libxdo-dev libayatana-appindicator3-dev
       - run: cargo build -p obsidian-indexer --release --all-features
-      - name: Prepare asset (Unix)
+      - name: Prepare assets (Unix)
         if: runner.os != 'Windows'
-        run: cp target/release/obsidian-indexer ${{ matrix.asset }}
-      - name: Prepare asset (Windows)
+        run: |
+          cp target/release/obsidian-indexer ${{ matrix.cli_asset }}
+          cp target/release/obsidian-indexer-tray ${{ matrix.tray_asset }}
+      - name: Prepare assets (Windows)
         if: runner.os == 'Windows'
         shell: bash
-        run: cp target/release/obsidian-indexer.exe ${{ matrix.asset }}
+        run: |
+          cp target/release/obsidian-indexer.exe ${{ matrix.cli_asset }}
+          cp target/release/obsidian-indexer-tray.exe ${{ matrix.tray_asset }}
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.asset }}
-          path: ${{ matrix.asset }}
+          name: ${{ matrix.cli_asset }}
+          path: |
+            ${{ matrix.cli_asset }}
+            ${{ matrix.tray_asset }}
 
   publish:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: assets
           merge-multiple: true
+      - name: Prepare release notes
+        run: |
+          if [ ! -f obsidian-indexer-release-notes.md ]; then
+            printf '# Obsidian Indexer %s\n' "${GITHUB_REF_NAME#v}" > obsidian-indexer-release-notes.md
+          fi
       - uses: softprops/action-gh-release@v2
         with:
+          name: ${{ github.ref_name }}
+          draft: false
+          prerelease: false
+          make_latest: false
+          generate_release_notes: false
+          body_path: obsidian-indexer-release-notes.md
           files: assets/**/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

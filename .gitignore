@@ -1,3 +1,7 @@
 **/target/
 **/node_modules/
 *.pdb
+build.ps1
+deploy.ps1
+release.ps1
+old/

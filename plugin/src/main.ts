@@ -7,6 +7,7 @@ import {
 	Plugin,
 	PluginSettingTab,
 	Setting,
+	SettingDefinitionItem,
 	TFile,
 	normalizePath,
 } from "obsidian";
@@ -34,19 +35,6 @@ function createSqlLoader() {
 		}
 		return cached;
 	};
-}
-
-function toFtsQuery(raw: string): string {
-	const parts = raw
-		.trim()
-		.split(/\s+/)
-		.filter(Boolean)
-		.map((p) => p.replace(/"/g, "").replace(/\*/g, ""))
-		.filter(Boolean);
-	if (parts.length === 0) {
-		return "";
-	}
-	return parts.join(" AND ");
 }
 
 export default class VaultIndexSearchPlugin extends Plugin {
@@ -81,6 +69,7 @@ export default class VaultIndexSearchPlugin extends Plugin {
 class VaultIndexSettingTab extends PluginSettingTab {
 	plugin: VaultIndexSearchPlugin;
 	private summaryEl: HTMLElement | null = null;
+	private summaryText = "Chargement du bilan…";
 	private summaryLoading = false;
 
 	constructor(app: App, plugin: VaultIndexSearchPlugin) {
@@ -88,10 +77,97 @@ class VaultIndexSettingTab extends PluginSettingTab {
 		this.plugin = plugin;
 	}
 
+	getSettingDefinitions(): SettingDefinitionItem[] {
+		return [
+			{
+				name: "Chemin de la base SQLite",
+				desc: "Relatif à la racine du vault (ex. .obsidian-index/index.sqlite). Identique à l’option --db du CLI.",
+				control: {
+					type: "text",
+					key: "dbRelativePath",
+					defaultValue: DEFAULT_SETTINGS.dbRelativePath,
+				},
+			},
+			{
+				name: "Chemin exécutable tray",
+				desc: "Optionnel. Chemin absolu vers obsidian-indexer-tray(.exe). Si vide, tentative via PATH.",
+				visible: () => Platform.isDesktopApp,
+				control: {
+					type: "text",
+					key: "trayExecutablePath",
+				},
+			},
+			{
+				name: "Actions indexeur",
+				desc: "Lancer le tray, demander un rebuild et lire un bilan rapide.",
+				visible: () => Platform.isDesktopApp,
+				render: (setting) => {
+					setting
+						.addButton((b) =>
+							b.setButtonText("Lancer tray").onClick(async () => {
+								await this.startTray();
+							}),
+						)
+						.addButton((b) =>
+							b.setButtonText("Refaire index").onClick(async () => {
+								await this.requestRebuild();
+							}),
+						)
+						.addButton((b) =>
+							b.setButtonText("Rafraîchir bilan").onClick(async () => {
+								await this.refreshSummary();
+							}),
+						);
+				},
+			},
+			{
+				name: "Indexeur bureau",
+				desc: "Le tray et le rebuild automatique ne sont disponibles que dans l’app Obsidian bureau.",
+				visible: () => !Platform.isDesktopApp,
+			},
+			{
+				type: "group",
+				heading: "Bilan index",
+				items: [
+					{
+						name: "État",
+						render: (setting) => {
+							this.summaryEl = setting.descEl;
+							setting.setDesc(this.summaryText);
+							void this.refreshSummary();
+							if (!Platform.isDesktopApp) {
+								setting.addButton((b) =>
+									b.setButtonText("Rafraîchir bilan").onClick(async () => {
+										await this.refreshSummary();
+									}),
+								);
+							}
+						},
+					},
+				],
+			},
+		];
+	}
+
+	async setControlValue(key: string, value: unknown): Promise<void> {
+		if (key === "dbRelativePath") {
+			const trimmed = String(value ?? "").trim();
+			this.plugin.settings.dbRelativePath =
+				trimmed || DEFAULT_SETTINGS.dbRelativePath;
+			await this.plugin.saveSettings();
+			return;
+		}
+		if (key === "trayExecutablePath") {
+			this.plugin.settings.trayExecutablePath = String(value ?? "").trim();
+			await this.plugin.saveSettings();
+			return;
+		}
+		await super.setControlValue(key, value);
+	}
+
 	display(): void {
 		const { containerEl } = this;
 		containerEl.empty();
-		containerEl.createEl("h2", { text: "Vault index search" });
 		new Setting(containerEl)
 			.setName("Chemin de la base SQLite")
 			.setDesc(
@@ -141,10 +217,11 @@ class VaultIndexSettingTab extends PluginSettingTab {
 					}),
 				);
 		} else {
-			containerEl.createEl("p", {
-				text: "Le tray et le rebuild automatique ne sont disponibles que dans l’app Obsidian bureau.",
-				cls: "hint",
-			});
+			new Setting(containerEl)
+				.setName("Indexeur bureau")
+				.setDesc(
+					"Le tray et le rebuild automatique ne sont disponibles que dans l’app Obsidian bureau.",
+				);
 			new Setting(containerEl)
 				.setName("Bilan index")
 				.setDesc("Mettre à jour l’aperçu du fichier SQLite.")
@@ -155,9 +232,9 @@ class VaultIndexSettingTab extends PluginSettingTab {
 				);
 		}
 
-		containerEl.createEl("h3", { text: "Bilan index" });
+		new Setting(containerEl).setName("Bilan index").setHeading();
 		this.summaryEl = containerEl.createDiv({ cls: "hint" });
-		this.summaryEl.setText("Chargement du bilan…");
+		this.summaryEl.setText(this.summaryText);
 		void this.refreshSummary();
 	}
 
@@ -169,23 +246,23 @@ class VaultIndexSettingTab extends PluginSettingTab {
 	}
 
 	private async startTray(): Promise<void> {
-		if (!Platform.isDesktopApp) {
-			new Notice("Le tray n’est disponible que sur Obsidian bureau.");
+		if (Platform.isDesktopApp) {
+			try {
+				const { spawn } = require("child_process") as typeof import("child_process");
+				const exe = this.resolveTrayExecutable();
+				spawn(exe, [], {
+					detached: true,
+					stdio: "ignore",
+					windowsHide: true,
+				}).unref();
+				new Notice("Tray lancé (ou demande envoyée).");
+			} catch (e) {
+				console.error(e);
+				new Notice(`Impossible de lancer le tray: ${e}`);
+			}
 			return;
 		}
-		try {
-			const { spawn } = await import("child_process");
-			const exe = this.resolveTrayExecutable();
-			spawn(exe, [], {
-				detached: true,
-				stdio: "ignore",
-				windowsHide: true,
-			}).unref();
-			new Notice("Tray lancé (ou demande envoyée).");
-		} catch (e) {
-			console.error(e);
-			new Notice(`Impossible de lancer le tray: ${e}`);
-		}
+		new Notice("Le tray n’est disponible que sur Obsidian bureau.");
 	}
 
 	private async requestRebuild(): Promise<void> {
@@ -194,11 +271,13 @@ class VaultIndexSettingTab extends PluginSettingTab {
 			return;
 		}
 		try {
-			const p = await import("path");
-			const fs = await import("fs");
-			const flag = trayForceRebuildFlagPath(p);
-			fs.mkdirSync(p.dirname(flag), { recursive: true });
-			fs.writeFileSync(flag, "rebuild");
+			const adapter = this.app.vault.adapter;
+			const flag = rebuildFlagRelativePath(this.plugin.settings.dbRelativePath);
+			const dir = parentVaultPath(flag);
+			if (dir && !(await adapter.exists(dir))) {
+				await adapter.mkdir(dir);
+			}
+			await adapter.write(flag, "rebuild");
 			new Notice("Demande de rebuild envoyée au tray.");
 		} catch (e) {
 			console.error(e);
@@ -206,18 +285,23 @@ class VaultIndexSettingTab extends PluginSettingTab {
 		}
 	}
 
+	private setSummaryText(text: string): void {
+		this.summaryText = text;
+		this.summaryEl?.setText(text);
+	}
+
 	private async refreshSummary(): Promise<void> {
-		if (!this.summaryEl || this.summaryLoading) {
+		if (this.summaryLoading) {
 			return;
 		}
 		this.summaryLoading = true;
-		this.summaryEl.setText("Calcul du bilan…");
+		this.setSummaryText("Calcul du bilan…");
 		try {
 			const exists = await this.app.vault.adapter.exists(
 				this.plugin.settings.dbRelativePath,
 			);
 			if (!exists) {
-				this.summaryEl.setText("Base introuvable.");
+				this.setSummaryText("Base introuvable.");
 				return;
 			}
 			const buf = await this.app.vault.adapter.readBinary(
@@ -233,7 +317,7 @@ class VaultIndexSettingTab extends PluginSettingTab {
 					`SELECT COALESCE(SUM((length(body)-length(replace(body,'[[ANNOTATION]]','')))/14),0) AS n
 					   FROM chunks`,
 				);
-				this.summaryEl.setText(
+				this.setSummaryText(
 					`Fichiers: md=${filesByKind.md}, pdf=${filesByKind.pdf}, epub=${filesByKind.epub}, docx=${filesByKind.docx}\n` +
 						`Chunks: ${chunks}\n` +
 						`Annotations PDF détectées: ${annotations}`,
@@ -243,7 +327,7 @@ class VaultIndexSettingTab extends PluginSettingTab {
 			}
 		} catch (e) {
 			console.error(e);
-			this.summaryEl.setText(`Erreur bilan: ${e}`);
+			this.setSummaryText(`Erreur bilan: ${e}`);
 		} finally {
 			this.summaryLoading = false;
 		}
@@ -281,14 +365,6 @@ type SearchQuery = { fts: string; terms: string[] };
 type FileKind = "md" | "pdf" | "epub" | "docx";
 const ALL_KINDS: FileKind[] = ["md", "pdf", "epub", "docx"];
 
-function parseTerms(raw: string): string[] {
-	return raw
-		.trim()
-		.split(/\s+/)
-		.map((p) => p.replace(/"/g, "").replace(/\*/g, "").trim())
-		.filter(Boolean);
-}
-
 function parseSearchQuery(raw: string): SearchQuery {
 	const terms: string[] = [];
 	const ftsParts: string[] = [];
@@ -318,10 +394,6 @@ function parseSearchQuery(raw: string): SearchQuery {
 	return { fts: ftsParts.join(" AND "), terms };
 }
 
-function stripPageMarker(text: string): string {
-	return text.replace(/\[\[PAGE:\d+\]\]/g, "").trim();
-}
-
 function extractPageFromBody(body: string): number | null {
 	const m = body.match(/\[\[PAGE:(\d+)\]\]/);
 	if (!m) {
@@ -329,27 +401,6 @@ function extractPageFromBody(body: string): number | null {
 	}
 	const p = Number(m[1]);
 	return Number.isFinite(p) && p > 0 ? p : null;
-}
-
-function extractSnippetHighlights(snippet: string): string[] {
-	const SNIP_OPEN = "__HIT_START__";
-	const SNIP_CLOSE = "__HIT_END__";
-	const out: string[] = [];
-	let rest = snippet;
-	while (rest.length > 0) {
-		const start = rest.indexOf(SNIP_OPEN);
-		const end =
-			start >= 0 ? rest.indexOf(SNIP_CLOSE, start + SNIP_OPEN.length) : -1;
-		if (start < 0 || end < 0) {
-			break;
-		}
-		const hit = rest.slice(start + SNIP_OPEN.length, end).trim();
-		if (hit) {
-			out.push(hit);
-		}
-		rest = rest.slice(end + SNIP_CLOSE.length);
-	}
-	return out;
 }
 
 function cleanChunkBodyForPreview(body: string): string {
@@ -387,22 +438,15 @@ function buildSnippetFromBody(body: string, terms: string[]): string {
 	return `${prefix}${cleaned.slice(start, end)}${suffix}`;
 }
 
-/** Utilisé uniquement sur bureau (`requestRebuild`), avec `path` chargé dynamiquement. */
-function trayControlDir(p: typeof import("path")): string {
-	const home = process.env.HOME ?? process.env.USERPROFILE ?? "";
-	if (Platform.isWin) {
-		const appData = process.env.APPDATA ?? p.join(home, "AppData", "Roaming");
-		return p.join(appData, "obsidian-indexer");
-	}
-	if (Platform.isMacOS) {
-		return p.join(home, "Library", "Application Support", "obsidian-indexer");
-	}
-	const xdg = process.env.XDG_CONFIG_HOME ?? p.join(home, ".config");
-	return p.join(xdg, "obsidian-indexer");
+function parentVaultPath(relPath: string): string {
+	const normalized = normalizePath(relPath);
+	const slash = normalized.lastIndexOf("/");
+	return slash >= 0 ? normalized.slice(0, slash) : "";
 }
 
-function trayForceRebuildFlagPath(p: typeof import("path")): string {
-	return p.join(trayControlDir(p), "force-rebuild.flag");
+function rebuildFlagRelativePath(dbRelativePath: string): string {
+	const dir = parentVaultPath(dbRelativePath);
+	return dir ? `${dir}/force-rebuild.flag` : "force-rebuild.flag";
 }
 
 class SearchModal extends Modal {
@@ -682,7 +726,11 @@ class SearchModal extends Modal {
 				editor.setSelection(from, to);
 				editor.scrollIntoView({ from, to }, true);
 				// Prolonge la mise en avant : ouvre la recherche locale sur le terme cliqué.
-				this.app.commands.executeCommandById("editor:open-search");
+				(
+					this.app as App & {
+						commands: { executeCommandById(commandId: string): boolean };
+					}
+				).commands.executeCommandById("editor:open-search");
 				return;
 			}
 		}

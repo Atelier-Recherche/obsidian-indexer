@@ -11,7 +11,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use image::ImageReader;
 use rfd::FileDialog;
 use tao::event::{Event, StartCause};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
@@ -43,9 +42,8 @@ pub fn run_tray_app(enabled: Arc<AtomicBool>) -> Result<()> {
         let _ = proxy_m.send_event(AppMsg::Menu(e));
     }));
 
-    let (icon_rgba, w, h) = load_tray_icon_rgba()
-        .unwrap_or_else(|_| (build_icon_rgba(), 32, 32));
-    let icon = Icon::from_rgba(icon_rgba, w, h).map_err(|e| anyhow::anyhow!("{}", e))?;
+    let mut current_icon_key = TrayConfig::load_or_default().normalized_tray_icon().to_string();
+    let icon = tray_icon_from_key(&current_icon_key)?;
 
     let enabled_btn = Arc::clone(&enabled);
 
@@ -65,7 +63,7 @@ pub fn run_tray_app(enabled: Arc<AtomicBool>) -> Result<()> {
     let mut tray_icon_slot: Option<tray_icon::TrayIcon> = None;
 
     event_loop.run(move |event, _elwt, control_flow| {
-        *control_flow = ControlFlow::Wait;
+        *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(800));
 
         match event {
             Event::NewEvents(StartCause::Init) => {
@@ -80,6 +78,27 @@ pub fn run_tray_app(enabled: Arc<AtomicBool>) -> Result<()> {
                     Ok(ic) => tray_icon_slot = Some(ic),
                     Err(e) => eprintln!("obsidian-indexer-tray : icône {}", e),
                 };
+            }
+
+            Event::NewEvents(StartCause::ResumeTimeReached { .. })
+            | Event::NewEvents(StartCause::WaitCancelled { .. }) => {
+                let next_key = TrayConfig::load_or_default()
+                    .normalized_tray_icon()
+                    .to_string();
+                if next_key != current_icon_key {
+                    match tray_icon_from_key(&next_key) {
+                        Ok(next_icon) => {
+                            if let Some(ref ti) = tray_icon_slot {
+                                if let Err(e) = ti.set_icon(Some(next_icon)) {
+                                    tracing::warn!("mise à jour icône tray : {}", e);
+                                } else {
+                                    current_icon_key = next_key;
+                                }
+                            }
+                        }
+                        Err(e) => tracing::warn!("icône tray : {}", e),
+                    }
+                }
             }
 
             Event::UserEvent(AppMsg::Tray(ev)) => {
@@ -164,9 +183,7 @@ fn spawn_status_gui_process() {
 pub fn run_config_standalone() -> Result<()> {
     let shared = Arc::new(std::sync::Mutex::new(TrayConfig::load_or_default()));
     let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([520.0, 420.0])
-            .with_title("Obsidian indexer — configuration"),
+        viewport: window_viewport("Obsidian indexer — configuration", [520.0, 480.0]),
         ..Default::default()
     };
 
@@ -183,9 +200,7 @@ pub fn run_config_standalone() -> Result<()> {
 
 pub fn run_logs_standalone() -> Result<()> {
     let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([900.0, 620.0])
-            .with_title("Obsidian indexer — logs"),
+        viewport: window_viewport("Obsidian indexer — logs", [900.0, 620.0]),
         ..Default::default()
     };
 
@@ -199,9 +214,7 @@ pub fn run_logs_standalone() -> Result<()> {
 
 pub fn run_status_standalone() -> Result<()> {
     let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([760.0, 520.0])
-            .with_title("Obsidian indexer — bilan"),
+        viewport: window_viewport("Obsidian indexer — bilan", [760.0, 520.0]),
         ..Default::default()
     };
 
@@ -221,48 +234,53 @@ fn tooltip_for(active: bool) -> String {
     }
 }
 
-fn build_icon_rgba() -> Vec<u8> {
-    let mut rgba = vec![0u8; 32 * 32 * 4];
-    for y in 0..32 {
-        for x in 0..32 {
-            let i = ((y * 32 + x) * 4) as usize;
-            let cx = x as f32 - 15.5;
-            let cy = y as f32 - 15.5;
-            if cx * cx + cy * cy < 14.0 * 14.0 {
-                rgba[i] = 95;
-                rgba[i + 1] = 135;
-                rgba[i + 2] = 210;
-                rgba[i + 3] = 255;
-            }
-        }
+const TRAY_ICON_WHITE_PNG: &[u8] = include_bytes!("../../assets/tray-icon-white.png");
+const TRAY_ICON_BLACK_PNG: &[u8] = include_bytes!("../../assets/tray-icon-black.png");
+
+fn tray_icon_png(key: &str) -> &'static [u8] {
+    if key == "black" {
+        TRAY_ICON_BLACK_PNG
+    } else {
+        TRAY_ICON_WHITE_PNG
     }
-    rgba
 }
 
-fn load_tray_icon_rgba() -> Result<(Vec<u8>, u32, u32)> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("tray-icon.png"));
+fn decode_icon_rgba(png: &[u8]) -> Result<(Vec<u8>, u32, u32)> {
+    let img = image::load_from_memory(png)
+        .map_err(|e| anyhow::anyhow!("decode icône : {}", e))?
+        .to_rgba8();
+    let (w, h) = img.dimensions();
+    Ok((img.into_raw(), w, h))
+}
+
+fn tray_icon_from_key(key: &str) -> Result<Icon> {
+    let (rgba, w, h) = decode_icon_rgba(tray_icon_png(key))?;
+    Icon::from_rgba(rgba, w, h).map_err(|e| anyhow::anyhow!("{}", e))
+}
+
+fn window_icon_data() -> Option<egui::IconData> {
+    let key = TrayConfig::load_or_default().normalized_tray_icon();
+    match decode_icon_rgba(tray_icon_png(key)) {
+        Ok((rgba, width, height)) => Some(egui::IconData {
+            rgba,
+            width,
+            height,
+        }),
+        Err(e) => {
+            tracing::warn!("icône fenêtre : {}", e);
+            None
         }
     }
-    candidates.push(config::control_dir_path().join("tray-icon.png"));
+}
 
-    for p in candidates {
-        if !p.exists() {
-            continue;
-        }
-        let img = ImageReader::open(&p)
-            .map_err(|e| anyhow::anyhow!("open icon {}: {}", p.display(), e))?
-            .decode()
-            .map_err(|e| anyhow::anyhow!("decode icon {}: {}", p.display(), e))?
-            .to_rgba8();
-        let (w, h) = img.dimensions();
-        tracing::info!("icône tray chargée : {} ({}x{})", p.display(), w, h);
-        return Ok((img.into_raw(), w, h));
+fn window_viewport(title: &str, size: [f32; 2]) -> egui::ViewportBuilder {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size(size)
+        .with_title(title);
+    if let Some(icon) = window_icon_data() {
+        viewport = viewport.with_icon(icon);
     }
-
-    anyhow::bail!("aucune icône tray personnalisée trouvée")
+    viewport
 }
 
 struct ConfigPanel {
@@ -351,7 +369,13 @@ impl ConfigPanel {
 
     fn request_force_rebuild(&mut self) -> Result<()> {
         self.save_to_disk()?;
-        let flag = config::force_rebuild_flag_path();
+        let vault = PathBuf::from(&self.draft.vault_path);
+        let db_path = config::resolve_db(&vault, Path::new(&self.draft.db_relative));
+        let flag = if !self.draft.vault_path.is_empty() {
+            config::vault_force_rebuild_flag_path(&db_path)
+        } else {
+            config::force_rebuild_flag_path()
+        };
         if let Some(dir) = flag.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -419,6 +443,21 @@ impl eframe::App for ConfigPanel {
                 &mut self.draft.start_with_windows,
                 "Démarrer le tray automatiquement avec Windows",
             );
+
+            ui.horizontal(|ui| {
+                ui.label("Icône :");
+                let selected = if self.draft.normalized_tray_icon() == "black" {
+                    "Noir"
+                } else {
+                    "Blanc"
+                };
+                egui::ComboBox::from_id_salt("tray_icon")
+                    .selected_text(selected)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.draft.tray_icon, "white".to_string(), "Blanc");
+                        ui.selectable_value(&mut self.draft.tray_icon, "black".to_string(), "Noir");
+                    });
+            });
 
             if let Some(ref e) = self.err {
                 ui.colored_label(egui::Color32::RED, e);

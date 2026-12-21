@@ -5,7 +5,7 @@
 <tr>
 <td><img src="readme-media/logo_obsidian-indexer.png" alt="Obsidian Indexer" width="140" /></td>
 <td align="left">
-<h1 style="margin:0">Obsidian Indexer</h1>
+<h1 style="margin:0">Vault Index Search</h1>
 <p style="margin:0.25em 0 0"><strong>SQLite-FTS4-Index · Rust-CLI · Obsidian-Plugin</strong><br/>vault-index-search · MD / DOCX / EPUB / PDF</p>
 </td>
 </tr>

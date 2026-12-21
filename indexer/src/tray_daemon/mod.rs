@@ -101,7 +101,6 @@ fn worker_loop(on: Arc<AtomicBool>) {
         }
 
         let snapshot = TrayConfig::load_or_default();
-        let force_rebuild_path = config::force_rebuild_flag_path();
 
         let vault = PathBuf::from(&snapshot.vault_path);
         if snapshot.vault_path.is_empty() || !vault.is_dir() {
@@ -111,14 +110,17 @@ fn worker_loop(on: Arc<AtomicBool>) {
         }
 
         let db_path = resolve_db(&vault, Path::new(&snapshot.db_relative));
-        if force_rebuild_path.exists() {
+        let vault_rebuild_flag = config::vault_force_rebuild_flag_path(&db_path);
+        let legacy_rebuild_flag = config::force_rebuild_flag_path();
+        if vault_rebuild_flag.exists() || legacy_rebuild_flag.exists() {
             tracing::info!("rebuild forcé demandé");
             match std::fs::remove_file(&db_path) {
                 Ok(()) => tracing::info!("base supprimée (rebuild forcé) : {}", db_path.display()),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => tracing::warn!("suppression DB (rebuild forcé) : {}", e),
             }
-            let _ = std::fs::remove_file(&force_rebuild_path);
+            let _ = std::fs::remove_file(&vault_rebuild_flag);
+            let _ = std::fs::remove_file(&legacy_rebuild_flag);
         }
         let index_cfg = IndexConfig {
             vault_root: vault.clone(),

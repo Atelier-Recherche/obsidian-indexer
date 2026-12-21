@@ -21,6 +21,9 @@ pub struct TrayConfig {
     /// Démarrer le tray automatiquement à l'ouverture de session Windows
     #[serde(default)]
     pub start_with_windows: bool,
+    /// Icône tray : `"white"` (barre sombre) ou `"black"` (barre claire)
+    #[serde(default = "default_tray_icon")]
+    pub tray_icon: String,
 }
 
 fn default_interval() -> u64 {
@@ -29,6 +32,10 @@ fn default_interval() -> u64 {
 
 fn default_max_chunk() -> usize {
     8192
+}
+
+fn default_tray_icon() -> String {
+    "white".to_string()
 }
 
 impl Default for TrayConfig {
@@ -41,6 +48,7 @@ impl Default for TrayConfig {
             max_chunk_chars: default_max_chunk(),
             start_enabled: false,
             start_with_windows: false,
+            tray_icon: default_tray_icon(),
         }
     }
 }
@@ -63,16 +71,33 @@ pub fn force_rebuild_flag_path() -> PathBuf {
     control_dir_path().join("force-rebuild.flag")
 }
 
+/// Flag de rebuild à côté de la base SQLite (dans le vault).
+pub fn vault_force_rebuild_flag_path(db_path: &Path) -> PathBuf {
+    db_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("force-rebuild.flag")
+}
+
 pub fn log_file_path() -> PathBuf {
     control_dir_path().join("tray.log")
 }
 
 impl TrayConfig {
+    pub fn normalized_tray_icon(&self) -> &'static str {
+        if self.tray_icon.eq_ignore_ascii_case("black") {
+            "black"
+        } else {
+            "white"
+        }
+    }
+
     pub fn load_or_default() -> Self {
         let path = config_file_path();
         if path.exists() {
             if let Ok(bytes) = std::fs::read(&path) {
-                if let Ok(c) = serde_json::from_slice::<TrayConfig>(&bytes) {
+                if let Ok(mut c) = serde_json::from_slice::<TrayConfig>(&bytes) {
+                    c.tray_icon = c.normalized_tray_icon().to_string();
                     return c;
                 }
             }
@@ -85,7 +110,9 @@ impl TrayConfig {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).with_context(|| format!("mkdir {:?}", dir))?;
         }
-        let data = serde_json::to_vec_pretty(self).context("serialize config")?;
+        let mut to_save = self.clone();
+        to_save.tray_icon = to_save.normalized_tray_icon().to_string();
+        let data = serde_json::to_vec_pretty(&to_save).context("serialize config")?;
         std::fs::write(&path, data).with_context(|| format!("write {:?}", path))?;
         Ok(())
     }
